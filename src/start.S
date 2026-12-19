@@ -11,6 +11,7 @@
 .extern _v_sp0_irq
 .extern _v_sp0_fiq
 .extern _v_sp0_serr
+.extern _v_lower_sync
 .extern _reset_stack
 .extern _cpu_reset_c
 .extern wdt_reboot
@@ -41,7 +42,7 @@ _vectors_start:
     .align 7
     b _v_sp0_serr
     .align 7
-    b _v_sp0_sync
+    b _v_lower_sync
     .align 7
     b _v_sp0_irq
     .align 7
@@ -103,6 +104,8 @@ _start:
 
     mov x0, x19
     mov x1, x20
+    mrs x2, CurrentEL
+    lsr x2, x2, #2
     bl _start_c
     b .
 
@@ -115,6 +118,7 @@ start_el3:
     msr tpidr_el3, xzr
     adrp x6, _stack_bot
     adr x7, _start_c
+    mov x2, #3 // _start_c: entered at EL3
     b el3_eret_to_el1
 
 .globl exc_unk

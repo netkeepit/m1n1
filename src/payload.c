@@ -13,6 +13,9 @@
 #include "heapblock.h"
 #include "kboot.h"
 #include "mitigations.h"
+#ifndef __arm__
+#include "psci.h"
+#endif
 #include "smp.h"
 #include "utils.h"
 
@@ -246,6 +249,10 @@ static bool check_var(u8 **p)
         enable_tso = val[0] == '1';
     } else if (IS_VAR("autoboot=")) {
         autoboot = val[0] == '1';
+#ifndef __arm__
+    } else if (IS_VAR("psci=")) {
+        psci_configure(val);
+#endif
     } else {
         printf("Unknown variable %s\n", *p);
     }

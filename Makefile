@@ -170,6 +170,7 @@ OBJECTS := \
 	pcie.o \
 	pmgr.o \
 	proxy.o \
+	psci.o psci_asm.o \
 	ringbuffer.o \
 	rtkit.o \
 	sart.o \

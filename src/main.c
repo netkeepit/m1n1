@@ -21,6 +21,9 @@
 #include "pcie.h"
 #include "pmgr.h"
 #include "sep.h"
+#ifndef __arm__
+#include "psci.h"
+#endif
 #include "smp.h"
 #include "string.h"
 #include "tps6598x.h"
@@ -127,7 +130,11 @@ void run_actions(void)
     a32_crumb_stage(CRUMB_PAYLOAD);
     printf("Checking for payloads...\n");
 
+#ifndef __arm__
+    if (!psci_reentered() && payload_run() == 0) {
+#else
     if (payload_run() == 0) {
+#endif
         printf("Valid payload found\n");
         return;
     }

@@ -5,6 +5,7 @@
 #include "dockchannel_uart.h"
 #include "exception.h"
 #include "firmware.h"
+#include "psci.h"
 #include "smp.h"
 #include "string.h"
 #include "types.h"
@@ -159,12 +160,15 @@ void dump_boot_args(struct boot_args *ba)
 }
 
 extern void get_device_info(void);
-void _start_c(void *boot_args, void *base)
+void _start_c(void *boot_args, void *base, u64 boot_el)
 {
     UNUSED(base);
     u32 cpu_id = 0;
 
     memset64(_bss_start, 0, _bss_end - _bss_start);
+    psci_note_boot_el(boot_el);
+    if (psci_reentered())
+        boot_cpu_idx = -1; // .data keeps the last run's value; find it again
     boot_args_addr = (u64)boot_args;
     memcpy(&cur_boot_args, boot_args, sizeof(cur_boot_args));
 
@@ -203,6 +207,8 @@ void _start_c(void *boot_args, void *base)
     uart_show_rx();
     get_device_info();
 
+    printf("PSCI: initial boot EL = %lu\n", boot_el);
+    printf("PSCI: CPU advertises EL3 = %s\n", has_el3() ? "yes" : "no");
     printf("CPU init (MIDR: 0x%lx smp_id:0x%x)...\n", mrs(MIDR_EL1), smp_id());
     init_cpu();
     printf("\n");

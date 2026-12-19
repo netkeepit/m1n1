@@ -8,6 +8,7 @@
 #include "malloc.h"
 #include "memory.h"
 #include "pmgr.h"
+#include "psci.h"
 #include "soc.h"
 #include "string.h"
 #include "types.h"
@@ -252,6 +253,74 @@ static void smp_stop_cpu(int index, int die, int cluster, int core, u64 impl, u6
     }
 }
 
+/*
+ * After a re-entry from Linux, a secondary that Linux offlined waits in the
+ * PSCI pen at EL3 rather than in smp_secondary_entry(). It can't be reset
+ * through the PMGR (it is running), so hand it an EL1 entry with CPU_ON.
+ */
+static bool smp_reclaim_cpu(int index, u64 mpidr)
+{
+    int i;
+
+    if (index >= MAX_CPUS || spin_table[index].flag)
+        return false;
+
+    if (psci_affinity_info(mpidr) != PSCI_AFF_OFF)
+        return false;
+
+    printf("Taking CPU %d back from the PSCI pen... ", index);
+
+    memset(&spin_table[index], 0, sizeof(struct spin_table));
+    target_cpu = index;
+    secondary_stacks[index] = memalign(0x4000, SECONDARY_STACK_SIZE);
+
+    /* The core starts with its MMU off */
+    dc_civac_range(&spin_table[index], sizeof(struct spin_table));
+    dc_civac_range(&target_cpu, sizeof(target_cpu));
+    dc_civac_range(&boot_cpu_idx, sizeof(boot_cpu_idx));
+    dc_civac_range(&boot_cpu_mpidr, sizeof(boot_cpu_mpidr));
+
+    if (psci_unpark_cpu(index, mpidr, secondary_stacks[index] + SECONDARY_STACK_SIZE) < 0) {
+        printf("Failed (CPU_ON)\n");
+        return true;
+    }
+
+    for (i = 0; i < 100; i++) {
+        sysop("dmb ld");
+        if (spin_table[index].flag)
+            break;
+        udelay(1000);
+    }
+
+    printf("%s\n", i >= 100 ? "Failed!" : "  Back.");
+    return true;
+}
+
+/*
+ * Put every live secondary into the PSCI pen, for a kernel that boots them
+ * with enable-method = "psci". A CPU that doesn't make it is dropped (and
+ * then pruned from the DT by the caller).
+ */
+int smp_park_secondaries_psci(void)
+{
+    int parked = 0;
+
+    for (int i = 0; i < MAX_CPUS; i++) {
+        if (i == boot_cpu_idx || !smp_is_alive(i))
+            continue;
+
+        u64 mpidr = spin_table[i].mpidr;
+        if (psci_park_cpu(i, mpidr) < 0) {
+            printf("PSCI: CPU %d (MPIDR 0x%lx) did not park, dropping it\n", i, mpidr);
+            memset(&spin_table[i], 0, sizeof(struct spin_table));
+            continue;
+        }
+        parked++;
+    }
+
+    return parked;
+}
+
 static u64 smp_get_iorvbar(int node, int cpu)
 {
     u64 cpu_impl_reg[2];
@@ -431,6 +500,10 @@ void smp_start_secondaries(void)
         u8 core = FIELD_GET(CPU_REG_CORE, reg);
         u8 cluster = FIELD_GET(CPU_REG_CLUSTER, reg);
         u8 die = FIELD_GET(CPU_REG_DIE, reg);
+
+        if (psci_active() && psci_reentered() &&
+            smp_reclaim_cpu(i, core | (cluster << 8) | (die << 16)))
+            continue;
 
         smp_start_cpu(i, die, cluster, core, iorvbar, pmgr_reg + cpu_start_off);
     }
